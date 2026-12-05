@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mandel</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd;
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; height: 100vh; overflow: hidden; }
+  #panel { width: 270px; flex: none; overflow-y: auto; padding: 12px 14px;
+    background: #1b1b1b; border-right: 1px solid #333; }
+  #panel h1 { font-size: 16px; margin: 0 0 4px; }
+  #panel .hint { color: #888; font-size: 12px; margin: 0 0 10px; }
+  fieldset { border: 1px solid #333; border-radius: 6px; margin: 0 0 10px; padding: 8px 10px; }
+  legend { color: #aaa; padding: 0 4px; }
+  label { display: block; margin: 6px 0 2px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row > * { flex: 1; min-width: 0; }
+  input[type=number], input[type=text], select { width: 100%; background: #111; color: #eee;
+    border: 1px solid #444; border-radius: 4px; padding: 3px 5px; font: inherit; }
+  input[type=range] { width: 100%; }
+  input[type=checkbox] { vertical-align: middle; }
+  .val { color: #8cf; font-variant-numeric: tabular-nums; float: right; }
+  button { background: #2a2a2a; color: #eee; border: 1px solid #555; border-radius: 4px;
+    padding: 5px 8px; font: inherit; cursor: pointer; }
+  button:hover { background: #383838; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+  .buttons button { flex: 1 1 45%; }
+  #main { flex: 1; position: relative; min-width: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  #status { position: absolute; left: 8px; bottom: 6px; padding: 2px 6px; border-radius: 4px;
+    background: rgba(0,0,0,.6); font-size: 12px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #toggle { display: none; position: absolute; top: 8px; left: 8px; z-index: 2; }
+  @media (max-width: 700px) {
+    body { flex-direction: column; }
+    #panel { width: 100%; max-height: 45vh; border-right: 0; border-bottom: 1px solid #333; }
+    #panel.hidden { display: none; }
+    #toggle { display: block; }
+  }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Mandel</h1>
+  <p class="hint">Drag a box to zoom in. Scroll to zoom at the cursor.
+    Double-click to zoom in, Shift+double-click to zoom out.
+    Alt/Option-click to pick a Julia constant.</p>
+
+  <fieldset>
+    <legend>Fractal</legend>
+    <label>Type
+      <select id="type">
+        <option value="mandel">Mandelbrot</option>
+        <option value="julia">Julia</option>
+      </select>
+    </label>
+    <label>Power (z<sup>n</sup> + c) <span class="val" id="powerVal"></span></label>
+    <input type="range" id="power" min="2" max="8" step="1">
+    <div id="juliaBox">
+      <label>Julia c (re, im)</label>
+      <div class="row">
+        <input type="number" id="jre" step="0.01">
+        <input type="number" id="jim" step="0.01">
+      </div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Iteration</legend>
+    <label>Max iterations <span class="val" id="maxItVal"></span></label>
+    <input type="range" id="maxIt" min="16" max="5000" step="1">
+    <label>Escape radius <span class="val" id="escapeVal"></span></label>
+    <input type="range" id="escape" min="2" max="64" step="1">
+  </fieldset>
+
+  <fieldset>
+    <legend>Colour</legend>
+    <label>Palette
+      <select id="palette">
+        <option value="classic">Classic (original mandel.py)</option>
+        <option value="rainbow">Smooth rainbow</option>
+        <option value="fire">Fire</option>
+        <option value="ocean">Ocean</option>
+        <option value="gray">Grayscale</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="smooth"> Smooth (continuous) colouring</label>
+    <label>Colour density <span class="val" id="densityVal"></span></label>
+    <input type="range" id="density" min="0.1" max="10" step="0.1">
+    <label>Colour offset <span class="val" id="offsetVal"></span></label>
+    <input type="range" id="offset" min="0" max="1" step="0.01">
+    <label>Inside colour</label>
+    <input type="color" id="inside">
+  </fieldset>
+
+  <fieldset>
+    <legend>View</legend>
+    <div class="row">
+      <label>x min<input type="text" id="xa"></label>
+      <label>x max<input type="text" id="xb"></label>
+    </div>
+    <div class="row">
+      <label>y min<input type="text" id="ya"></label>
+      <label>y max<input type="text" id="yb"></label>
+    </div>
+    <label><input type="checkbox" id="aspect"> Keep aspect ratio</label>
+    <label>Resolution <span class="val" id="resVal"></span></label>
+    <input type="range" id="res" min="0.25" max="2" step="0.25">
+  </fieldset>
+
+  <div class="buttons">
+    <button id="zoomOut">Zoom out</button>
+    <button id="back">Back</button>
+    <button id="reset">Reset</button>
+    <button id="save">Save PNG</button>
+  </div>
+</div>
+
+<div id="main">
+  <button id="toggle">Controls</button>
+  <canvas id="canvas"></canvas>
+  <div id="status"></div>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------- state
+const DEFAULTS = {
+  type: "mandel", power: 2, jre: -0.8, jim: 0.156,
+  maxIt: 256, escape: 2,
+  palette: "classic", smooth: false, density: 1, offset: 0, inside: "#000000",
+  xa: -2.0, xb: 1.0, ya: -1.5, yb: 1.5,
+  aspect: true, res: 1,
+};
+const JULIA_VIEW = { xa: -2, xb: 2, ya: -1.5, yb: 1.5 };
+
+let S = Object.assign({}, DEFAULTS, loadHash());
+const viewHistory = [];
+
+const $ = id => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+const statusEl = $("status");
+
+// ---------------------------------------------------------------- palettes
+// Each palette maps t in [0,1) to [r,g,b]. Classic is handled specially to
+// reproduce the original mandel.py colours exactly.
+function cosPal(a, b, c, d) {
+  return t => [0, 1, 2].map(k =>
+    255 * Math.min(1, Math.max(0, a[k] + b[k] * Math.cos(6.28318 * (c[k] * t + d[k])))));
+}
+const PALETTES = {
+  rainbow: cosPal([.5,.5,.5], [.5,.5,.5], [1,1,1], [0,.33,.67]),
+  fire:    t => { t = 1 - Math.abs(2 * t - 1);
+                  return [255 * Math.min(1, t * 3), 255 * Math.min(1, Math.max(0, t * 3 - 1)),
+                          255 * Math.max(0, t * 3 - 2)]; },
+  ocean:   cosPal([.1,.35,.55], [.1,.35,.45], [1,1,1], [.5,.4,.3]),
+  gray:    t => { const v = 255 * (1 - Math.abs(2 * t - 1)); return [v, v, v]; },
+};
+
+const LUT_SIZE = 1024;
+let lut = null, lutKey = "";
+function getLut() {
+  const key = S.palette;
+  if (key !== lutKey) {
+    lut = new Uint8ClampedArray(LUT_SIZE * 3);
+    const f = PALETTES[key] || PALETTES.rainbow;
+    for (let i = 0; i < LUT_SIZE; i++) {
+      const c = f(i / LUT_SIZE);
+      lut[i*3] = c[0]; lut[i*3+1] = c[1]; lut[i*3+2] = c[2];
+    }
+    lutKey = key;
+  }
+  return lut;
+}
+
+function hexToRgb(h) {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// ---------------------------------------------------------------- rendering
+let renderId = 0;
+let W = 0, H = 0;
+
+function resizeCanvas() {
+  const r = canvas.getBoundingClientRect();
+  const scale = (window.devicePixelRatio || 1) * S.res;
+  W = Math.max(1, Math.round(r.width * scale));
+  H = Math.max(1, Math.round(r.height * scale));
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+}
+
+// Adjust the view so its aspect ratio matches the canvas (keeping the centre).
+function fitAspect() {
+  if (!S.aspect || !W || !H) return;
+  const cx = (S.xa + S.xb) / 2, cy = (S.ya + S.yb) / 2;
+  let w = S.xb - S.xa, h = S.yb - S.ya;
+  const target = W / H;
+  if (Math.abs(w / h - target) < 1e-9) return;
+  if (w / h > target) h = w / target; else w = h * target;
+  S.xa = cx - w / 2; S.xb = cx + w / 2;
+  S.ya = cy - h / 2; S.yb = cy + h / 2;
+}
+
+function render() {
+  resizeCanvas();
+  fitAspect();
+  syncInputs();
+  saveHash();
+
+  const id = ++renderId;
+  const img = ctx.createImageData(W, H);
+  const data = img.data;
+  const { xa, xb, ya, yb, maxIt, power } = S;
+  const julia = S.type === "julia";
+  const jre = +S.jre, jim = +S.jim;
+  const bail = S.escape * S.escape;
+  const dx = (xb - xa) / W, dy = (yb - ya) / H;
+  const classic = S.palette === "classic";
+  const smooth = S.smooth;
+  const L = getLut();
+  const inside = hexToRgb(S.inside);
+  const density = S.density, offset = S.offset;
+  const logP = Math.log(power);
+  const t0 = performance.now();
+  let y = 0;
+
+  function chunk() {
+    if (id !== renderId) return;           // a newer render superseded us
+    const deadline = performance.now() + 30;
+    const yStart = y;
+    while (y < H && performance.now() < deadline) {
+      const ci = ya + y * dy;
+      let p = y * W * 4;
+      for (let x = 0; x < W; x++, p += 4) {
+        const cr = xa + x * dx;
+        let zr, zi, ar, ai;
+        if (julia) { zr = cr; zi = ci; ar = jre; ai = jim; }
+        else       { zr = 0;  zi = 0;  ar = cr;  ai = ci; }
+        let i = 0, r2 = zr*zr, i2 = zi*zi;
+        if (power === 2) {
+          for (; i < maxIt && r2 + i2 < bail; i++) {
+            zi = 2 * zr * zi + ai;
+            zr = r2 - i2 + ar;
+            r2 = zr*zr; i2 = zi*zi;
+          }
+        } else {
+          for (; i < maxIt && r2 + i2 < bail; i++) {
+            // z^n via polar form
+            const m = Math.pow(r2 + i2, power / 2), a = power * Math.atan2(zi, zr);
+            zr = m * Math.cos(a) + ar;
+            zi = m * Math.sin(a) + ai;
+            r2 = zr*zr; i2 = zi*zi;
+          }
+        }
+
+        let R, G, B;
+        if (i >= maxIt) {
+          if (classic && !smooth) {
+            // original program coloured non-escaping points with i = maxIt-1
+            const k = maxIt - 1; R = k % 4 * 64; G = k % 8 * 32; B = k % 16 * 16;
+          } else { R = inside[0]; G = inside[1]; B = inside[2]; }
+        } else if (classic && !smooth) {
+          // exactly as mandel.py: rd = i%4*64, gr = i%8*32, bl = i%16*16
+          R = i % 4 * 64; G = i % 8 * 32; B = i % 16 * 16;
+        } else {
+          let n = i;
+          if (smooth) {
+            const lz = Math.log(r2 + i2) / 2;
+            n = i + 1 - Math.log(lz / Math.log(S.escape)) / logP;
+          }
+          if (classic) {
+            // smooth version of the classic scheme: interpolate the three saw-tooth channels
+            const k = Math.max(0, n * density);
+            R = (k / 4 % 1) * 256; G = (k / 8 % 1) * 256; B = (k / 16 % 1) * 256;
+          } else {
+            let t = (n * density / 24 + offset) % 1; if (t < 0) t += 1;
+            const li = (t * LUT_SIZE | 0) * 3;
+            R = L[li]; G = L[li+1]; B = L[li+2];
+          }
+        }
+        data[p] = R; data[p+1] = G; data[p+2] = B; data[p+3] = 255;
+      }
+      y++;
+    }
+    ctx.putImageData(img, 0, 0, 0, yStart, W, y - yStart);
+    if (y < H) {
+      statusEl.textContent = `Rendering… ${Math.round(100 * y / H)}%`;
+      requestAnimationFrame(chunk);
+    } else {
+      const ms = Math.round(performance.now() - t0);
+      const zoom = 3 / (S.xb - S.xa);
+      statusEl.textContent = `${W}×${H}  ·  ${ms} ms  ·  zoom ${fmtZoom(zoom)}×`;
+    }
+  }
+  chunk();
+}
+
+function fmtZoom(z) { return z >= 1e4 ? z.toExponential(2) : z.toPrecision(3); }
+
+let pending = 0;
+function scheduleRender() {
+  cancelAnimationFrame(pending);
+  pending = requestAnimationFrame(render);
+}
+
+// ---------------------------------------------------------------- controls
+const sliders = {
+  power:   v => v, maxIt: v => v, escape: v => v,
+  density: v => (+v).toFixed(1), offset: v => (+v).toFixed(2),
+  res:     v => v + "×",
+};
+const fmtNum = v => (+v).toPrecision(12).replace(/\.?0+(e|$)/, "$1");
+
+function syncInputs() {
+  for (const k of Object.keys(sliders)) {
+    $(k).value = S[k];
+    $(k + "Val").textContent = sliders[k](S[k]);
+  }
+  $("type").value = S.type; $("palette").value = S.palette;
+  $("smooth").checked = S.smooth; $("aspect").checked = S.aspect;
+  $("inside").value = S.inside;
+  $("jre").value = S.jre; $("jim").value = S.jim;
+  $("juliaBox").style.display = S.type === "julia" ? "" : "none";
+  for (const k of ["xa", "xb", "ya", "yb"])
+    if (document.activeElement !== $(k)) $(k).value = fmtNum(S[k]);
+}
+
+function pushHistory() {
+  viewHistory.push({ xa: S.xa, xb: S.xb, ya: S.ya, yb: S.yb });
+  if (viewHistory.length > 200) viewHistory.shift();
+}
+
+for (const k of Object.keys(sliders)) {
+  $(k).addEventListener("input", e => {
+    S[k] = +e.target.value;
+    $(k + "Val").textContent = sliders[k](S[k]);
+    scheduleRender();
+  });
+}
+$("type").addEventListener("change", e => {
+  S.type = e.target.value;
+  pushHistory();
+  Object.assign(S, S.type === "julia" ? JULIA_VIEW : { xa: DEFAULTS.xa, xb: DEFAULTS.xb, ya: DEFAULTS.ya, yb: DEFAULTS.yb });
+  scheduleRender();
+});
+$("palette").addEventListener("change", e => { S.palette = e.target.value; scheduleRender(); });
+$("smooth").addEventListener("change", e => { S.smooth = e.target.checked; scheduleRender(); });
+$("aspect").addEventListener("change", e => { S.aspect = e.target.checked; scheduleRender(); });
+$("inside").addEventListener("input", e => { S.inside = e.target.value; scheduleRender(); });
+for (const k of ["jre", "jim"])
+  $(k).addEventListener("input", e => { if (e.target.value !== "") { S[k] = +e.target.value; scheduleRender(); } });
+for (const k of ["xa", "xb", "ya", "yb"]) {
+  $(k).addEventListener("change", e => {
+    const v = parseFloat(e.target.value);
+    if (!isFinite(v)) { syncInputs(); return; }
+    pushHistory();
+    S[k] = v;
+    if (S.xa > S.xb) [S.xa, S.xb] = [S.xb, S.xa];
+    if (S.ya > S.yb) [S.ya, S.yb] = [S.yb, S.ya];
+    scheduleRender();
+  });
+}
+
+$("reset").onclick = () => {
+  pushHistory();
+  S = Object.assign({}, DEFAULTS);
+  scheduleRender();
+};
+$("zoomOut").onclick = () => { pushHistory(); zoomAt(W / 2, H / 2, 2); };
+$("back").onclick = () => { const v = viewHistory.pop(); if (v) { Object.assign(S, v); scheduleRender(); } };
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.download = "mandel.png";
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+};
+$("toggle").onclick = () => $("panel").classList.toggle("hidden");
+
+// ---------------------------------------------------------------- mouse
+// canvas pixel coordinates from a pointer event
+function toPx(e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+}
+function toComplex(px, py) {
+  return [S.xa + (S.xb - S.xa) * px / W, S.ya + (S.yb - S.ya) * py / H];
+}
+function zoomAt(px, py, factor) {
+  const [cx, cy] = toComplex(px, py);
+  const fx = px / W, fy = py / H;
+  const w = (S.xb - S.xa) * factor, h = (S.yb - S.ya) * factor;
+  S.xa = cx - w * fx; S.xb = S.xa + w;
+  S.ya = cy - h * fy; S.yb = S.ya + h;
+  scheduleRender();
+}
+
+// Rubber-band zoom, as in rubberband.py. Draws the box on an overlay snapshot.
+let drag = null, snapshot = null;
+canvas.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  if (e.altKey) {
+    const [re, im] = toComplex(...toPx(e));
+    S.jre = +re.toFixed(6); S.jim = +im.toFixed(6);
+    if (S.type !== "julia") { pushHistory(); S.type = "julia"; Object.assign(S, JULIA_VIEW); }
+    scheduleRender();
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  drag = { x0: toPx(e), x1: toPx(e) };
+  snapshot = ctx.getImageData(0, 0, W, H);
+});
+canvas.addEventListener("pointermove", e => {
+  const [px, py] = toPx(e);
+  const [re, im] = toComplex(px, py);
+  if (!drag) {
+    if (!statusEl.textContent.startsWith("Rendering"))
+      canvas.title = `${fmtNum(re)} ${im >= 0 ? "+" : "−"} ${fmtNum(Math.abs(im))}i`;
+    return;
+  }
+  drag.x1 = [px, py];
+  ctx.putImageData(snapshot, 0, 0);
+  const [a, b] = dragRect();
+  ctx.save();
+  ctx.lineWidth = Math.max(1, W / 600);
+  ctx.strokeStyle = "#fff"; ctx.setLineDash([6, 4]);
+  ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+  ctx.restore();
+});
+canvas.addEventListener("pointerup", e => {
+  if (!drag) return;
+  const [a, b] = dragRect();
+  drag = null;
+  ctx.putImageData(snapshot, 0, 0);
+  snapshot = null;
+  if (b[0] - a[0] < 4 || b[1] - a[1] < 4) return;   // treat as a click
+  pushHistory();
+  const [xa, ya] = toComplex(a[0], a[1]);
+  const [xb, yb] = toComplex(b[0], b[1]);
+  Object.assign(S, { xa, xb, ya, yb });
+  scheduleRender();
+});
+// Normalised drag rectangle; constrained to the canvas aspect ratio when "keep aspect" is on.
+function dragRect() {
+  let [x0, y0] = drag.x0, [x1, y1] = drag.x1;
+  if (S.aspect) {
+    const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
+    const s = Math.max(w / W, h / H);
+    x1 = x0 + Math.sign(x1 - x0 || 1) * s * W;
+    y1 = y0 + Math.sign(y1 - y0 || 1) * s * H;
+  }
+  return [[Math.min(x0, x1), Math.min(y0, y1)], [Math.max(x0, x1), Math.max(y0, y1)]];
+}
+canvas.addEventListener("dblclick", e => {
+  pushHistory();
+  const [px, py] = toPx(e);
+  zoomAt(px, py, e.shiftKey ? 2 : 0.5);
+});
+let wheelTimer = 0;
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (!wheelTimer) pushHistory();
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => wheelTimer = 0, 400);
+  const [px, py] = toPx(e);
+  zoomAt(px, py, Math.pow(1.0015, e.deltaY));
+}, { passive: false });
+
+window.addEventListener("resize", scheduleRender);
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "Backspace") $("back").click();
+  if (e.key === "r") $("reset").click();
+  if (e.key === "+" || e.key === "=") { pushHistory(); zoomAt(W/2, H/2, 0.5); }
+  if (e.key === "-") { pushHistory(); zoomAt(W/2, H/2, 2); }
+});
+
+// ---------------------------------------------------------------- URL hash (shareable views)
+function saveHash() {
+  const out = {};
+  for (const k of Object.keys(DEFAULTS)) if (S[k] !== DEFAULTS[k]) out[k] = S[k];
+  const h = new URLSearchParams(out).toString();
+  window.history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+}
+function loadHash() {
+  const out = {};
+  const p = new URLSearchParams(location.hash.slice(1));
+  for (const [k, v] of p) {
+    if (!(k in DEFAULTS)) continue;
+    const d = DEFAULTS[k];
+    out[k] = typeof d === "number" ? +v : typeof d === "boolean" ? v === "true" : v;
+    if (typeof d === "number" && !isFinite(out[k])) delete out[k];
+  }
+  return out;
+}
+
+scheduleRender();
+</script>
+</body>
+</html>
